@@ -1,0 +1,379 @@
+// prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── ENUMS ───────────────────────────────
+enum Rol {
+  ADMINISTRADOR
+  VENDEDOR
+  REPARTIDOR
+}
+
+enum EstadoPedido {
+  PENDIENTE
+  PROGRAMADO
+  PREPARANDO
+  EN_RUTA
+  ENTREGADO
+  CANCELADO
+}
+
+enum TipoPedido {
+  PREVENTA
+  RAPIDO
+}
+
+enum TipoMovBidon {
+  PRESTADO
+  DEVUELTO
+  DANADO
+  PERDIDO
+}
+
+enum EstadoBidon {
+  BUENO
+  DANADO
+  PERDIDO
+}
+
+enum MetodoPago {
+  EFECTIVO
+  TRANSFERENCIA
+  YAPE
+  PLIN
+}
+
+enum EstadoCobro {
+  PENDIENTE
+  PAGADO
+  ANULADO
+}
+
+// ─── USUARIOS ────────────────────────────
+model Usuario {
+  id            String    @id @default(uuid())
+  nombre        String
+  email         String    @unique
+  passwordHash  String    @map("password_hash")
+  rol           Rol
+  activo        Boolean   @default(true)
+  ultimoLogin   DateTime? @map("ultimo_login")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  clientes        Cliente[]
+  preventas        Preventa[]
+  pedidosRepartidor Pedido[] @relation("repartidor")
+  rutas           Ruta[]
+  trackingGps     TrackingGps[]
+  movBidones      MovimientoBidon[]
+  cobros          Cobro[]
+  producciones    Produccion[]
+  notificaciones  Notificacion[]
+
+  @@map("usuarios")
+}
+
+// ─── CLIENTES ────────────────────────────
+model Cliente {
+  id            String   @id @default(uuid())
+  nombre        String
+  telefono      String?
+  direccion     String
+  latitud       Decimal  @db.Decimal(10,7)
+  longitud      Decimal  @db.Decimal(10,7)
+  fotoLocalUrl  String?  @map("foto_local_url")
+  estadoCuenta  String   @default("ACTIVO") @map("estado_cuenta")
+  limiteBidones Int      @default(5) @map("limite_bidones")
+  vendedorId    String?  @map("vendedor_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  vendedor      Usuario? @relation(fields: [vendedorId], references: [id])
+  pedidos       Pedido[]
+  preventas     Preventa[]
+  movBidones    MovimientoBidon[]
+  saldoBidon    SaldoBidon?
+  cobros        Cobro[]
+
+  @@map("clientes")
+}
+
+// ─── CATEGORIAS Y PRODUCTOS ──────────────
+model CategoriaProducto {
+  id          String     @id @default(uuid())
+  nombre      String
+  descripcion String?
+  productos   Producto[]
+
+  @@map("categorias_producto")
+}
+
+model Producto {
+  id                String   @id @default(uuid())
+  nombre            String
+  descripcion       String?
+  categoriaId       String   @map("categoria_id")
+  precio            Decimal  @db.Decimal(10,2)
+  esBidonRetornable Boolean  @default(false) @map("es_bidon_retornable")
+  activo            Boolean  @default(true)
+
+  categoria     CategoriaProducto @relation(fields: [categoriaId], references: [id])
+  detalles      DetallePedido[]
+  lotes         Lote[]
+  producciones  Produccion[]
+
+  @@map("productos")
+}
+
+// ─── INVENTARIO Y LOTES ──────────────────
+model Lote {
+  id               String   @id @default(uuid())
+  productoId       String   @map("producto_id")
+  codigoLote       String   @map("codigo_lote")
+  cantidadInicial  Int      @map("cantidad_inicial")
+  cantidadActual   Int      @map("cantidad_actual")
+  fechaProduccion  DateTime @map("fecha_produccion")
+  fechaVencimiento DateTime @map("fecha_vencimiento")
+
+  producto   Producto       @relation(fields: [productoId], references: [id])
+  detalles   DetallePedido[]
+  inventario Inventario[]
+
+  @@map("lotes")
+}
+
+model Inventario {
+  id             String   @id @default(uuid())
+  productoId     String   @map("producto_id")
+  loteId         String?  @map("lote_id")
+  tipoMovimiento String   @map("tipo_movimiento")
+  cantidad       Int
+  referenciaId   String?  @map("referencia_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  lote Lote? @relation(fields: [loteId], references: [id])
+
+  @@map("inventario")
+}
+
+// ─── PEDIDOS ─────────────────────────────
+model Pedido {
+  id             String       @id @default(uuid())
+  clienteId      String       @map("cliente_id")
+  repartidorId   String?      @map("repartidor_id")
+  rutaId         String?      @map("ruta_id")
+  tipo           TipoPedido
+  estado         EstadoPedido @default(PENDIENTE)
+  total          Decimal      @db.Decimal(10,2)
+  fechaProg      DateTime?    @map("fecha_programada")
+  latEntrega     Decimal?     @map("lat_entrega") @db.Decimal(10,7)
+  lonEntrega     Decimal?     @map("lon_entrega") @db.Decimal(10,7)
+  fotoEntregaUrl String?      @map("foto_entrega_url")
+  firmaUrl       String?      @map("firma_url")
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  cliente    Cliente         @relation(fields: [clienteId], references: [id])
+  repartidor Usuario?        @relation("repartidor", fields: [repartidorId], references: [id])
+  ruta       Ruta?           @relation(fields: [rutaId], references: [id])
+  detalles   DetallePedido[]
+  preventa   Preventa?
+  entrega    Entrega?
+  cobro      Cobro?
+
+  @@map("pedidos")
+}
+
+model DetallePedido {
+  id            String  @id @default(uuid())
+  pedidoId      String  @map("pedido_id")
+  productoId    String  @map("producto_id")
+  loteId        String? @map("lote_id")
+  cantidad      Int
+  precioUnit    Decimal @map("precio_unitario") @db.Decimal(10,2)
+  subtotal      Decimal @db.Decimal(10,2)
+
+  pedido   Pedido   @relation(fields: [pedidoId], references: [id])
+  producto Producto @relation(fields: [productoId], references: [id])
+  lote     Lote?    @relation(fields: [loteId], references: [id])
+
+  @@map("detalle_pedido")
+}
+
+// ─── PREVENTAS ───────────────────────────
+model Preventa {
+  id              String   @id @default(uuid())
+  pedidoId        String   @unique @map("pedido_id")
+  vendedorId      String   @map("vendedor_id")
+  clienteId       String   @map("cliente_id")
+  fechaVisita     DateTime @map("fecha_visita")
+  fechaEntregaProg DateTime @map("fecha_entrega_prog")
+  latVisita       Decimal  @map("lat_visita") @db.Decimal(10,7)
+  lonVisita       Decimal  @map("lon_visita") @db.Decimal(10,7)
+  fotoVisitaUrl   String?  @map("foto_visita_url")
+  sincronizado    Boolean  @default(false)
+  syncedAt        DateTime? @map("synced_at")
+
+  pedido   Pedido  @relation(fields: [pedidoId], references: [id])
+  vendedor Usuario @relation(fields: [vendedorId], references: [id])
+  cliente  Cliente @relation(fields: [clienteId], references: [id])
+
+  @@map("preventas")
+}
+
+// ─── RUTAS Y LOGÍSTICA ───────────────────
+model Vehiculo {
+  id       String  @id @default(uuid())
+  placa    String  @unique
+  modelo   String
+  tipo     String
+  activo   Boolean @default(true)
+  fotoUrl  String? @map("foto_url")
+
+  rutas Ruta[]
+
+  @@map("vehiculos")
+}
+
+model Ruta {
+  id                String   @id @default(uuid())
+  nombre            String
+  repartidorId      String   @map("repartidor_id")
+  vehiculoId        String   @map("vehiculo_id")
+  fecha             DateTime
+  estado            String   @default("PENDIENTE")
+  totalParadas      Int      @default(0) @map("total_paradas")
+  paradasCompletadas Int     @default(0) @map("paradas_completadas")
+  distanciaKm       Decimal? @map("distancia_km") @db.Decimal(8,2)
+  horaInicio        DateTime? @map("hora_inicio")
+  horaFin           DateTime? @map("hora_fin")
+
+  repartidor  Usuario       @relation(fields: [repartidorId], references: [id])
+  vehiculo    Vehiculo      @relation(fields: [vehiculoId], references: [id])
+  pedidos     Pedido[]
+  entregas    Entrega[]
+  trackingGps TrackingGps[]
+
+  @@map("rutas")
+}
+
+model Entrega {
+  id           String   @id @default(uuid())
+  rutaId       String   @map("ruta_id")
+  pedidoId     String   @unique @map("pedido_id")
+  ordenParada  Int      @map("orden_parada")
+  estado       String   @default("PENDIENTE")
+  latEntrega   Decimal? @map("lat_entrega") @db.Decimal(10,7)
+  lonEntrega   Decimal? @map("lon_entrega") @db.Decimal(10,7)
+  fotoUrl      String?  @map("foto_url")
+  firmaUrl     String?  @map("firma_url")
+  entregadoEn  DateTime? @map("entregado_en")
+  notas        String?
+
+  ruta   Ruta   @relation(fields: [rutaId], references: [id])
+  pedido Pedido @relation(fields: [pedidoId], references: [id])
+
+  @@map("entregas")
+}
+
+model TrackingGps {
+  id            String   @id @default(uuid())
+  repartidorId  String   @map("repartidor_id")
+  rutaId        String?  @map("ruta_id")
+  latitud       Decimal  @db.Decimal(10,7)
+  longitud      Decimal  @db.Decimal(10,7)
+  velocidadKmh  Decimal? @map("velocidad_kmh") @db.Decimal(5,2)
+  precisionM    Decimal? @map("precision_m")   @db.Decimal(8,2)
+  registradoEn  DateTime @default(now()) @map("registrado_en")
+
+  repartidor Usuario @relation(fields: [repartidorId], references: [id])
+  ruta       Ruta?   @relation(fields: [rutaId], references: [id])
+
+  @@map("tracking_gps")
+}
+
+// ─── BIDONES ─────────────────────────────
+model MovimientoBidon {
+  id            String       @id @default(uuid())
+  clienteId     String       @map("cliente_id")
+  repartidorId  String       @map("repartidor_id")
+  pedidoId      String?      @map("pedido_id")
+  tipo          TipoMovBidon
+  cantidad      Int
+  estadoBidon   EstadoBidon  @default(BUENO) @map("estado_bidon")
+  fotoUrl       String?      @map("foto_url")
+  lat           Decimal?     @db.Decimal(10,7)
+  lon           Decimal?     @db.Decimal(10,7)
+  registradoEn  DateTime     @default(now()) @map("registrado_en")
+
+  cliente    Cliente @relation(fields: [clienteId], references: [id])
+  repartidor Usuario @relation(fields: [repartidorId], references: [id])
+
+  @@map("movimientos_bidon")
+}
+
+model SaldoBidon {
+  id              String   @id @default(uuid())
+  clienteId       String   @unique @map("cliente_id")
+  totalPrestados  Int      @default(0) @map("total_prestados")
+  totalDevueltos  Int      @default(0) @map("total_devueltos")
+  saldoActual     Int      @default(0) @map("saldo_actual")
+  actualizadoEn   DateTime @updatedAt @map("actualizado_en")
+
+  cliente Cliente @relation(fields: [clienteId], references: [id])
+
+  @@map("saldo_bidon")
+}
+
+// ─── PRODUCCIÓN ──────────────────────────
+model Produccion {
+  id               String   @id @default(uuid())
+  productoId       String   @map("producto_id")
+  responsableId    String   @map("responsable_id")
+  cantidadProducida Int     @map("cantidad_producida")
+  cantidadMerma    Int      @default(0) @map("cantidad_merma")
+  fecha            DateTime
+  notas            String?
+
+  producto     Producto @relation(fields: [productoId], references: [id])
+  responsable  Usuario  @relation(fields: [responsableId], references: [id])
+
+  @@map("produccion")
+}
+
+// ─── COBRANZA ────────────────────────────
+model Cobro {
+  id            String      @id @default(uuid())
+  pedidoId      String      @unique @map("pedido_id")
+  clienteId     String      @map("cliente_id")
+  repartidorId  String?     @map("repartidor_id")
+  monto         Decimal     @db.Decimal(10,2)
+  metodoPago    MetodoPago  @map("metodo_pago")
+  estado        EstadoCobro @default(PENDIENTE)
+  comprobanteUrl String?    @map("comprobante_url")
+  registradoEn  DateTime    @default(now()) @map("registrado_en")
+
+  pedido     Pedido   @relation(fields: [pedidoId], references: [id])
+  cliente    Cliente  @relation(fields: [clienteId], references: [id])
+  repartidor Usuario? @relation(fields: [repartidorId], references: [id])
+
+  @@map("cobros")
+}
+
+// ─── NOTIFICACIONES ──────────────────────
+model Notificacion {
+  id        String   @id @default(uuid())
+  usuarioId String   @map("usuario_id")
+  titulo    String
+  mensaje   String
+  tipo      String
+  leida     Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id])
+
+  @@map("notificaciones")
+}
